@@ -208,3 +208,81 @@ func readFakeDockerLog(t *testing.T, path string) []string {
 	}
 	return strings.Split(strings.TrimSpace(string(data)), "\n")
 }
+
+func TestFilteredPlanInspectsAgeAndLabelsWithoutPruning(t *testing.T) {
+	log := setupFakeDockerScript(t, `#!/bin/sh
+printf '%s\n' "$*" >> "$FAKE_DOCKER_LOG"
+case "$1 $2" in
+  "ps -a")
+    case "$3" in
+      -q) printf 'old\nkeep\nnew\n' ;;
+      *) printf '%s\n' '{"ID":"old","Size":"1MB"}' '{"ID":"keep","Size":"2MB"}' '{"ID":"new","Size":"3MB"}' ;;
+    esac ;;
+  "container inspect")
+    case "$4" in
+      '{{.Image}}') echo sha256:protected ;;
+      *) printf '%s\n' '{"id":"old","created":"2025-01-01T00:00:00Z"}' '{"id":"keep","created":"2025-01-01T00:00:00Z","labels":{"keep":"true"}}' '{"id":"new","created":"2026-01-02T00:00:00Z"}' ;;
+    esac ;;
+  "image ls") echo '{"ID":"sha256:protected","Size":"30MB"}' ;;
+  "image inspect") echo '{"id":"sha256:protected","created":"2025-01-01T00:00:00Z"}' ;;
+esac
+`)
+	opts := Options{All: true, Until: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), ExcludeLabels: []string{"keep=true"}}
+	p, err := BuildPlan(t.Context(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.DanglingImages) != 0 || len(p.StoppedContainers) != 1 || p.StoppedContainers[0].ID != "old" || p.EstimatedBytes != 1024*1024 {
+		t.Fatalf("plan: %+v", p)
+	}
+	calls := strings.Join(readFakeDockerLog(t, log), "\n")
+	for _, forbidden := range []string{"prune", "until=", "label!=", "system df"} {
+		if strings.Contains(calls, forbidden) {
+			t.Fatalf("unexpected %s in %s", forbidden, calls)
+		}
+	}
+	if !strings.Contains(calls, "{{.Image}} keep new") {
+		t.Fatal(calls)
+	}
+	if err := Apply(t.Context(), opts); err != nil {
+		t.Fatal(err)
+	}
+	calls = strings.Join(readFakeDockerLog(t, log), "\n")
+	if strings.Contains(calls, "builder prune") || strings.Count(calls, "--filter until=2026-01-01T00:00:00Z --filter label!=keep=true") != 2 {
+		t.Fatal(calls)
+	}
+}
+
+func TestRemoveRechecksExactSelection(t *testing.T) {
+	id := strings.Repeat("a", 64)
+	t.Setenv("SELECTED_ID", id)
+	log := setupFakeDockerScript(t, `#!/bin/sh
+printf '%s\n' "$*" >> "$FAKE_DOCKER_LOG"
+if [ "$1" = "ps" ]; then printf '{"ID":"%s","Names":"one","Size":"0B"}\n' "$SELECTED_ID"; fi
+`)
+	for _, other := range []string{"", id[:12], strings.Repeat("b", 64)} {
+		if _, err := Remove(t.Context(), Target{Kind: "container", ID: other}); err == nil {
+			t.Fatal("accepted stale or partial ID")
+		}
+	}
+	if _, err := Remove(t.Context(), Target{Kind: "container", ID: id}); err != nil {
+		t.Fatal(err)
+	}
+	calls := strings.Join(readFakeDockerLog(t, log), "\n")
+	if strings.Count(calls, " rm ") != 1 || strings.Contains(calls, "prune") || !strings.HasSuffix(calls, "container rm "+id) {
+		t.Fatal(calls)
+	}
+}
+
+func TestApplyReport(t *testing.T) {
+	setupFakeDockerScript(t, `#!/bin/sh
+case "$1" in
+  container) echo "Total reclaimed space: 13.5MB" ;;
+  builder) printf 'Total:\t1.2GB\n' ;;
+esac
+`)
+	got, err := ApplyWithReport(t.Context(), Options{})
+	if err != nil || strings.Join(got, ",") != "container: 13.5MB,image: unknown,builder: 1.2GB" {
+		t.Fatalf("%v %v", got, err)
+	}
+}

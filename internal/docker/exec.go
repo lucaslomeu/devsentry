@@ -41,6 +41,11 @@ func run(ctx context.Context, timeout time.Duration, env []string, args ...strin
 	var stderr bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &stderr
+	// Docker multiplexes a container's stdout and stderr onto separate descriptors.
+	logs := len(args) > 0 && args[0] == "logs"
+	if logs {
+		cmd.Stderr = &out
+	}
 
 	if err := cmd.Run(); err != nil {
 		cmdString := fmt.Sprintf("docker %s", strings.Join(args, " "))
@@ -52,6 +57,9 @@ func run(ctx context.Context, timeout time.Duration, env []string, args ...strin
 		}
 
 		msg := strings.TrimSpace(stderr.String())
+		if logs {
+			msg = strings.TrimSpace(out.String())
+		}
 		if msg == "" {
 			msg = err.Error()
 		}

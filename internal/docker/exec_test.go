@@ -125,3 +125,26 @@ func TestRunWithEnv(t *testing.T) {
 		t.Fatalf("unexpected stdout: %q", out)
 	}
 }
+
+func TestContainerActions(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte("#!/bin/sh\necho \"$@\"\necho logs >&2\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	for _, action := range []string{"start", "stop", "restart", "logs"} {
+		out, err := ContainerAction(t.Context(), action, "my-app")
+		want := action + " my-app\n"
+		if action == "logs" {
+			want = "logs --tail 100 my-app\nlogs\n"
+		}
+		if err != nil || out != want {
+			t.Fatalf("%q %v", out, err)
+		}
+	}
+	for _, args := range [][2]string{{"rm", "api"}, {"start", "--help"}, {"logs", ""}} {
+		if _, err := ContainerAction(t.Context(), args[0], args[1]); err == nil {
+			t.Fatal(args)
+		}
+	}
+}

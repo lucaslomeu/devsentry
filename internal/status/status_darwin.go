@@ -42,6 +42,14 @@ func GetStatus(ctx context.Context, opts Options) (Status, error) {
 		return Status{}, err
 	}
 
+	if opts.Dashboard {
+		// Keep the dashboard independent of process visibility and Docker.
+		if sample, err := runCommand(ctx, "top", "-l", "1", "-n", "0"); err == nil {
+			cpu.UsagePercent = parseCPUUsage(sample)
+		}
+		return Status{OS: "macOS", CPU: cpu, Memory: mem, Disk: disk}, nil
+	}
+
 	ports, err := getPorts(ctx)
 	if err != nil {
 		return Status{}, err
@@ -63,6 +71,28 @@ func GetStatus(ctx context.Context, opts Options) (Status, error) {
 		Processes: processes,
 		Notes:     notes,
 	}, nil
+}
+
+func parseCPUUsage(sample string) *float64 {
+	for _, line := range strings.Split(sample, "\n") {
+		if !strings.HasPrefix(line, "CPU usage:") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 2 || fields[len(fields)-1] != "idle" {
+			continue
+		}
+		value, ok := strings.CutSuffix(fields[len(fields)-2], "%")
+		if !ok {
+			continue
+		}
+		idle, err := strconv.ParseFloat(strings.ReplaceAll(value, ",", "."), 64)
+		if err == nil && idle >= 0 && idle <= 100 {
+			usage := 100 - idle
+			return &usage
+		}
+	}
+	return nil
 }
 
 func getCPUInfo(ctx context.Context) (CPUInfo, error) {
@@ -189,17 +219,18 @@ func getDiskInfo(ctx context.Context) (DiskInfo, error) {
 	if err != nil {
 		return DiskInfo{}, fmt.Errorf("status: failed to parse df total: %w", err)
 	}
-	usedKiB, err := strconv.ParseUint(fields[2], 10, 64)
-	if err != nil {
-		return DiskInfo{}, fmt.Errorf("status: failed to parse df used: %w", err)
-	}
 	availKiB, err := strconv.ParseUint(fields[3], 10, 64)
 	if err != nil {
 		return DiskInfo{}, fmt.Errorf("status: failed to parse df available: %w", err)
 	}
 
+	// APFS reports usage of the read-only system volume separately from
+	// the Data volume. Available space reflects the entire shared container.
+	if availKiB > totalKiB {
+		return DiskInfo{}, fmt.Errorf("status: invalid df capacity")
+	}
 	return DiskInfo{
-		UsedBytes:      usedKiB * 1024,
+		UsedBytes:      (totalKiB - availKiB) * 1024,
 		AvailableBytes: availKiB * 1024,
 		TotalBytes:     totalKiB * 1024,
 	}, nil
@@ -451,4 +482,10 @@ func runCommandInternal(ctx context.Context, allowNoResults bool, name string, a
 	}
 
 	return out.String(), nil
+}
+
+func Listeners(ctx context.Context) ([]PortInfo, error) {
+	ctx, cancel := context.WithTimeout(ctx, defaultStatusTimeout)
+	defer cancel()
+	return getPorts(ctx)
 }
