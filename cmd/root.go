@@ -2,10 +2,14 @@ package cmd
 
 import (
 	"fmt"
+	"os"
 	"strings"
 
 	"devsentry/internal/clierr"
+	"devsentry/internal/ui"
+
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 )
 
 var rootCmd = &cobra.Command{
@@ -16,14 +20,20 @@ var rootCmd = &cobra.Command{
 	Args:          func(cmd *cobra.Command, args []string) error { return usageArgs("devsentry", args) },
 	SilenceErrors: true,
 	SilenceUsage:  true,
-	Run:           runRootCmd,
+	RunE:          runRootCmd,
 }
 
 var quiet bool
+var forceColor bool
 
-func runRootCmd(cmd *cobra.Command, args []string) {
+func runRootCmd(cmd *cobra.Command, args []string) error {
 	if quiet {
-		return
+		return nil
+	}
+	if cmd.InOrStdin() == os.Stdin && cmd.OutOrStdout() == os.Stdout &&
+		os.Getenv("TERM") != "dumb" && os.Getenv("TERM") != "" &&
+		term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd())) {
+		return ui.Run(cmd.Context(), Version, newOutputStyle(os.Stdout).color)
 	}
 	out := cmd.OutOrStdout()
 	style := newOutputStyle(out)
@@ -36,6 +46,7 @@ func runRootCmd(cmd *cobra.Command, args []string) {
 	fmt.Fprintf(out, "  %s  %s\n", style.info("devsentry status"), "Inspect macOS status")
 	fmt.Fprintln(out)
 	fmt.Fprintln(out, style.muted("Use 'devsentry --help' for all commands."))
+	return nil
 }
 
 func init() {
@@ -43,11 +54,11 @@ func init() {
 	rootCmd.SetFlagErrorFunc(func(cmd *cobra.Command, err error) error {
 		return clierr.Wrap(clierr.ErrUsage, err)
 	})
+	rootCmd.PersistentFlags().BoolVar(&forceColor, "color", false, "Enable colors even when NO_COLOR is set")
 	rootCmd.PersistentFlags().BoolVar(&quiet, "quiet", false, "Suppress successful human-readable output")
 	rootCmd.SetVersionTemplate("devsentry version: {{.Version}}\n")
 	rootCmd.AddCommand(versionCmd)
 	rootCmd.AddCommand(dockerCmd)
-	statusCmd.Hidden = true
 	rootCmd.AddCommand(statusCmd)
 	rootCmd.AddCommand(cleanCmd)
 	rootCmd.AddCommand(lsAliasCmd)

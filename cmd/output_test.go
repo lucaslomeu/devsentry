@@ -7,10 +7,12 @@ import (
 	"testing"
 )
 
-func TestOutputStyleAlwaysUsesColor(t *testing.T) {
+func TestOutputStyleDefaultsToColor(t *testing.T) {
+	t.Setenv("NO_COLOR", "")
+	t.Setenv("TERM", "xterm")
 	var out bytes.Buffer
 	if style := newOutputStyle(&out); !style.color || !strings.Contains(style.success("ok"), "\033[") {
-		t.Fatal("output should always use colors")
+		t.Fatal("output should default to colors")
 	}
 }
 
@@ -41,5 +43,19 @@ func TestUsageBar(t *testing.T) {
 	}
 	if got := usageBar(200, 100, 10); got != "[##########] 100%" {
 		t.Fatalf("unexpected clamped usage bar: %q", got)
+	}
+}
+
+func TestNoColorAndExplicitOverride(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	var out bytes.Buffer
+	if newOutputStyle(&out).color {
+		t.Fatal("NO_COLOR ignored")
+	}
+	old := forceColor
+	t.Cleanup(func() { forceColor = old })
+	forceColor = true
+	if !newOutputStyle(&out).color {
+		t.Fatal("--color ignored")
 	}
 }

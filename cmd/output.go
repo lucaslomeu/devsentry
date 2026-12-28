@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 )
 
@@ -18,7 +19,7 @@ type JSONEnvelope struct {
 }
 
 func newOutputStyle(out io.Writer) outputStyle {
-	return outputStyle{color: true}
+	return outputStyle{color: forceColor || (os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb")}
 }
 
 func (s outputStyle) header(value string) string {
@@ -62,6 +63,10 @@ func (s outputStyle) muted(value string) string {
 func (s outputStyle) state(value string) string {
 	lower := strings.ToLower(value)
 	switch {
+	case strings.Contains(lower, "unhealthy"):
+		return s.error(value)
+	case strings.Contains(lower, "paused"):
+		return s.warning(value)
 	case strings.Contains(lower, "up"), strings.Contains(lower, "running"), strings.Contains(lower, "active"):
 		return s.success(value)
 	case strings.Contains(lower, "exited"), strings.Contains(lower, "dead"), strings.Contains(lower, "down"), strings.Contains(lower, "error"):

@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
@@ -23,9 +22,10 @@ var cleanOlderThan time.Duration
 var cleanExcludeLabels []string
 
 type cleanOutput struct {
-	Mode    string     `json:"mode"`
-	Plan    clean.Plan `json:"plan"`
-	Applied bool       `json:"applied"`
+	Mode      string     `json:"mode"`
+	Plan      clean.Plan `json:"plan"`
+	Applied   bool       `json:"applied"`
+	Reclaimed []string   `json:"reclaimed,omitempty"`
 }
 
 var cleanCmd = &cobra.Command{
@@ -50,6 +50,21 @@ func runCleanCmd(cmd *cobra.Command, args []string) error {
 		All:           cleanAll,
 		ExcludeLabels: cleanExcludeLabels,
 	}
+	if cmd.Flags().Changed("exclude-label") && len(cleanExcludeLabels) == 0 {
+		return usageError("clean: --exclude-label requires a key")
+	}
+	if len(cleanExcludeLabels) > 0 {
+		if cleanCache {
+			return usageError("clean: build cache cannot be filtered by label")
+		}
+		opts.BuildCache = false
+		for _, label := range cleanExcludeLabels {
+			key, _, _ := strings.Cut(label, "=")
+			if strings.TrimSpace(key) == "" {
+				return usageError("clean: --exclude-label requires a key")
+			}
+		}
+	}
 	if cleanOlderThan < 0 {
 		return usageError("clean: --older-than must not be negative")
 	}
@@ -68,12 +83,13 @@ func runCleanCmd(cmd *cobra.Command, args []string) error {
 	}
 
 	if cleanJSON {
+		var reclaimed []string
 		if cleanApply {
-			if err := clean.Apply(cmd.Context(), opts); err != nil {
+			if reclaimed, err = clean.ApplyWithReport(cmd.Context(), opts); err != nil {
 				return err
 			}
 		}
-		return writeCommandJSON(out, "clean", cleanOutput{Mode: mode, Plan: plan, Applied: cleanApply})
+		return writeCommandJSON(out, "clean", cleanOutput{Mode: mode, Plan: plan, Applied: cleanApply, Reclaimed: reclaimed})
 	}
 	if quiet {
 		if cleanApply {
@@ -85,10 +101,13 @@ func runCleanCmd(cmd *cobra.Command, args []string) error {
 	style := newOutputStyle(out)
 	modeLabel := style.warning(mode)
 	if cleanApply {
-		modeLabel = style.success(mode)
+		modeLabel = style.error(mode)
 	}
 	fmt.Fprintf(out, "%s\n", style.title(fmt.Sprintf("Docker cleanup (%s)", modeLabel)))
 
+	if selectAll && !opts.BuildCache {
+		fmt.Fprintln(out, style.warning("  Build cache skipped (label exclusions)."))
+	}
 	if opts.Images {
 		fmt.Fprintf(out, "  Dangling images:    %d (%s)\n", len(plan.DanglingImages), formatBytes(sumImageBytes(plan.DanglingImages)))
 		if opts.All {
@@ -134,7 +153,11 @@ func runCleanCmd(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
-	if err := clean.Apply(cmd.Context(), opts); err != nil {
+	reclaimed, err := clean.ApplyWithReport(cmd.Context(), opts)
+	for _, value := range reclaimed {
+		fmt.Fprintln(out, "Reclaimed by Docker ·", value)
+	}
+	if err != nil {
 		return err
 	}
 
@@ -188,11 +211,14 @@ func cleanScopeArgs(all, images, containers, cache bool) string {
 
 func cleanCommandArgs() string {
 	args := cleanScopeArgs(cleanAll, cleanImages, cleanContainers, cleanCache)
+	if len(cleanExcludeLabels) > 0 && !cleanAll && !cleanImages && !cleanContainers {
+		args = "--images --containers"
+	}
 	if cleanOlderThan > 0 {
 		args += " --older-than " + cleanOlderThan.String()
 	}
 	for _, label := range cleanExcludeLabels {
-		args += " --exclude-label " + strconv.Quote(label)
+		args += " --exclude-label '" + strings.ReplaceAll(label, "'", `'\''`) + "'"
 	}
 	return args
 }

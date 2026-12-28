@@ -2,7 +2,7 @@ package cmd
 
 import (
 	"fmt"
-	"text/tabwriter"
+	"strings"
 
 	"devsentry/internal/docker"
 
@@ -45,17 +45,24 @@ func runDockerLs(cmd *cobra.Command, args []string) error {
 	}
 
 	style := newOutputStyle(out)
-	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, style.header("NAME\tIMAGE\tSTATUS\tPORTS"))
+	// Pad plain cells before applying ANSI so all four columns stay aligned.
+	name, image, state := len("NAME"), len("IMAGE"), len("STATUS")
+	for _, c := range containers {
+		name = max(name, len(c.Name))
+		image = max(image, len(c.Image))
+		state = max(state, len(c.Status))
+	}
+	format := "%-*s  %-*s  %s  %s"
+	pad := func(value string) string { return value + strings.Repeat(" ", state-len(value)) }
+	fmt.Fprintln(out, style.header(fmt.Sprintf(format, name, "NAME", image, "IMAGE", pad("STATUS"), "PORTS")))
 	for _, c := range containers {
 		ports := c.Ports
 		if ports == "" {
 			ports = style.muted("-")
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", c.Name, c.Image, style.state(c.Status), ports)
+		fmt.Fprintf(out, format+"\n", name, c.Name, image, c.Image, style.state(pad(c.Status)), ports)
 	}
-
-	return w.Flush()
+	return nil
 }
 
 func init() {

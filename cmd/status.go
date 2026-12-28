@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 )
 
 var statusJSON bool
+var statusPort int
 var statusTimeout = 10 * time.Second
 
 var statusCmd = &cobra.Command{
@@ -20,11 +22,17 @@ var statusCmd = &cobra.Command{
 }
 
 func runStatusCmd(cmd *cobra.Command, args []string) error {
+	if cmd.Flags().Changed("port") && (statusPort < 1 || statusPort > 65535) {
+		return usageError("status: --port must be between 1 and 65535")
+	}
 	st, err := status.GetStatus(cmd.Context(), status.Options{Timeout: statusTimeout})
 	if err != nil {
 		return err
 	}
 
+	if statusPort != 0 {
+		st.Ports = slices.DeleteFunc(st.Ports, func(p status.PortInfo) bool { return p.Port != statusPort })
+	}
 	out := cmd.OutOrStdout()
 	if statusJSON {
 		return writeCommandJSON(out, "status", st)
@@ -33,6 +41,15 @@ func runStatusCmd(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
+	if statusPort != 0 {
+		if len(st.Ports) == 0 {
+			fmt.Fprintf(out, "No visible TCP listener on port %d.\n", statusPort)
+		}
+		for _, p := range st.Ports {
+			fmt.Fprintf(out, "%d  %s  (pid %d, user %s)\n", p.Port, newOutputStyle(out).info(p.Command), p.PID, p.User)
+		}
+		return nil
+	}
 	notes := buildNotes(st)
 	style := newOutputStyle(out)
 	fmt.Fprintf(out, "%s\n", style.title(fmt.Sprintf("Devsentry - Environment Status (%s)", st.OS)))
@@ -136,6 +153,7 @@ func styleNote(style outputStyle, note string) string {
 }
 
 func init() {
+	statusCmd.Flags().IntVar(&statusPort, "port", 0, "Show the process listening on a TCP port")
 	statusCmd.Flags().BoolVar(&statusJSON, "json", false, "Output JSON")
 	statusCmd.Flags().DurationVar(&statusTimeout, "timeout", 10*time.Second, "Timeout for status checks")
 }
