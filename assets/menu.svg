@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="536" viewBox="0 0 760 536" role="img" aria-labelledby="title description">
+  <title id="title">Devsentry interactive menu</title>
+  <desc id="description">Sample system metrics and keyboard navigation from Docker overview to Containers and Storage usage.</desc>
+  <style>
+    text { font: 16px ui-monospace, "SF Mono", Menlo, monospace; fill: #e1e7ef }
+    .accent { fill: #64d9eb; font-weight: bold }
+    .subtle { fill: #9baabc }
+    .ok { fill: #76d6a4 }
+    .warning { fill: #ffcb78 }
+    .cursor { animation: move 6s steps(1,end) infinite }
+    @keyframes move {
+      0%, 80% { transform: translateY(0) }
+      20%, 60% { transform: translateY(24px) }
+      40% { transform: translateY(48px) }
+    }
+    @media (prefers-reduced-motion: reduce) { .cursor { animation: none } }
+  </style>
+  <rect width="760" height="536" rx="14" fill="#111924"/>
+  <g transform="translate(32,36)">
+    <text class="accent">Devsentry</text>
+    <text x="122">/  Home</text>
+    <path d="M0 17H696" stroke="#354457"/>
+    <text class="ok" y="52">CPU</text>
+    <text class="ok" x="95" y="52">████░░░░░░░░░░  32%   10 cores</text>
+    <g class="ok">
+      <text class="ok" y="77">Memory</text>
+      <text class="ok" x="95" y="77">█████████░░░░░  68%   10.9GiB / 16.0GiB</text>
+      <text class="warning" y="102">Disk</text>
+      <text class="warning" x="95" y="102">███████████░░░  81%   184.9GiB / 228.3GiB</text>
+      <text class="ok" y="127">Docker</text>
+      <text class="ok" x="95" y="127">● Running   2 active containers</text>
+    </g>
+    <text class="accent" y="171">Quick actions</text>
+    <g class="cursor">
+      <text class="accent" y="204">❯</text>
+      <rect x="17" y="186" width="164" height="23" rx="3" fill="#18556b"/>
+    </g>
+    <g transform="translate(25,204)">
+      <text>Docker overview</text>
+      <text y="24">Containers</text>
+      <text y="48">Storage usage</text>
+      <text y="72">Clean resources</text>
+      <text y="96">Smart clean</text>
+      <text y="120">Compose projects</text>
+      <text y="144">Ports &amp; processes</text>
+      <text y="168">Memory by process</text>
+      <text y="192">System status</text>
+      <text y="216">Check for updates</text>
+      <text y="240">Exit</text>
+    </g>
+    <text class="subtle" y="476" xml:space="preserve">↑↓ Move   Enter Select   r Refresh   q Quit</text>
+  </g>
+</svg>

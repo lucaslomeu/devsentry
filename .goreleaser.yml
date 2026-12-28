@@ -25,6 +25,19 @@ archives:
 checksum:
   name_template: "checksums.txt"
 
+homebrew_casks:
+  - name: devsentry
+    binaries:
+      - devsentry
+    homepage: "https://github.com/lucaslomeu/devsentry"
+    description: "Inspect Docker resources and macOS development environments"
+    directory: Casks
+    repository:
+      owner: lucaslomeu
+      name: devsentry
+      branch: main
+    skip_upload: auto
+
 release:
   prerelease: auto
 

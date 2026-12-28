@@ -21,7 +21,9 @@ fi
 go vet ./...
 go test ./...
 
-sh -n install.sh uninstall.sh tests/*.sh scripts/*.sh
+for script in install.sh uninstall.sh tests/*.sh scripts/*.sh; do
+	sh -n "$script"
+done
 sh tests/install_test.sh
 sh tests/uninstall_test.sh
 

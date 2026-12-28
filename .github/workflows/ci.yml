@@ -58,3 +58,10 @@ jobs:
 
       - name: Test
         run: go test -cover ./...
+
+      - name: Exercise Docker actions in a disposable container
+        if: runner.os == 'Linux'
+        run: |
+          go build -o "$RUNNER_TEMP/devsentry" .
+          sh tests/docker_test.sh "$RUNNER_TEMP/devsentry"
+          DEVSENTRY_INTEGRATION=1 go test -count=1 -run TestDockerIsolatedRemoval ./internal/clean
