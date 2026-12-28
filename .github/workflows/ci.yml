@@ -24,7 +24,10 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Check installer syntax
-        run: sh -n install.sh uninstall.sh tests/install_test.sh tests/uninstall_test.sh
+        run: |
+          for script in install.sh uninstall.sh tests/*.sh scripts/*.sh; do
+            sh -n "$script"
+          done
 
       - name: Test installer
         run: sh tests/install_test.sh
@@ -57,4 +60,11 @@ jobs:
         run: go vet ./...
 
       - name: Test
-        run: go test -cover ./...
+        run: go test -race -cover ./...
+
+      - name: Exercise Docker actions in a disposable container
+        if: runner.os == 'Linux'
+        run: |
+          go build -o "$RUNNER_TEMP/devsentry" .
+          sh tests/docker_test.sh "$RUNNER_TEMP/devsentry"
+          DEVSENTRY_INTEGRATION=1 go test -count=1 -run TestDockerIsolatedRemoval ./internal/clean

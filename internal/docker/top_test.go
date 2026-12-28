@@ -132,3 +132,12 @@ fi
 		t.Fatalf("unexpected ordering: %#v", result.Images)
 	}
 }
+
+func TestNestedVolumeSizes(t *testing.T) {
+	t.Setenv("PATH", writeFakeDocker(t))
+	t.Setenv("FAKE_DOCKER_STDOUT", `{"Images":[],"Volumes":[{"Name":"data","Size":"1.1GB"},{"Name":"skip","Size":"2GB"}]}`)
+	items, err := topVolumesFromSystemDF(t.Context(), []string{"data"}, TopOptions{}, 10)
+	if err != nil || len(items) != 1 || items[0].Name != "data" || items[0].SizeLabel != "1.1GB" {
+		t.Fatalf("%v %v", items, err)
+	}
+}

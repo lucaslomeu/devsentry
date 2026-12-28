@@ -2,7 +2,7 @@
 
 ## Scope
 
-DevSentry v1.0.0 supports macOS `amd64` and `arm64`. Docker commands require a
+DevSentry v1.1.0 supports macOS `amd64` and `arm64`. Docker commands require a
 working Docker CLI and daemon.
 
 The stable command surface is:
@@ -13,12 +13,18 @@ The stable command surface is:
 - `devsentry docker`
 - `devsentry docker --list`
 - `devsentry docker --top`
+- `devsentry docker start|stop|restart|logs CONTAINER`
+- `devsentry status --port PORT`
 - `devsentry clean`
 - `devsentry status`
 
 Hidden aliases `ls`, `summary`, and `top` remain supported for compatibility.
 
 ## Human Output
+
+Without arguments, Devsentry opens the menu when stdin and stdout are
+terminals with a supported TERM. Pipes keep the quick actions output.
+`NO_COLOR=1` disables colors. `--color` overrides this preference.
 
 Human output is for interactive use. ANSI colors may be present. Scripts must
 use `--json`, not parse human-readable text.

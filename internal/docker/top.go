@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	sizeutil "devsentry/internal/size"
 )
@@ -13,9 +14,16 @@ import (
 const maxTopItems = 10
 
 type TopItem struct {
-	Name      string `json:"name"`
-	SizeBytes uint64 `json:"size_bytes"`
-	SizeLabel string `json:"size"`
+	ContainerID    string    `json:"-"`
+	Project        string    `json:"-"`
+	VolumeIdentity string    `json:"-"`
+	Since          time.Time `json:"-"`
+	Users          []string  `json:"-"`
+	Running        bool      `json:"-"`
+	ImageID        string    `json:"-"`
+	Name           string    `json:"name"`
+	SizeBytes      uint64    `json:"size_bytes"`
+	SizeLabel      string    `json:"size"`
 }
 
 type TopOptions struct {
@@ -51,9 +59,10 @@ type dockerUsageStats struct {
 }
 
 type dockerSystemDFRow struct {
-	Type string `json:"Type"`
-	Name string `json:"Name"`
-	Size string `json:"Size"`
+	Volumes []dockerSystemDFRow `json:"Volumes"`
+	Type    string              `json:"Type"`
+	Name    string              `json:"Name"`
+	Size    string              `json:"Size"`
 }
 
 // GetTop returns the top images and volumes by size.
@@ -80,7 +89,7 @@ func GetTop(ctx context.Context, opts TopOptions) (TopResult, error) {
 }
 
 func topImages(ctx context.Context, limit int, filters []string) ([]TopItem, error) {
-	args := []string{"image", "ls"}
+	args := []string{"image", "ls", "--no-trunc"}
 	args = appendFilterArgs(args, "reference", filters)
 	args = append(args, "--format", "{{json .}}")
 	out, err := Run(ctx, 0, args...)
@@ -109,6 +118,7 @@ func topImages(ctx context.Context, limit int, filters []string) ([]TopItem, err
 		}
 
 		items = append(items, TopItem{
+			ImageID:   row.ID,
 			Name:      name,
 			SizeBytes: sizeBytes,
 			SizeLabel: strings.TrimSpace(row.Size),
@@ -313,26 +323,20 @@ func topVolumesFromSystemDF(ctx context.Context, volumeNames []string, opts TopO
 			return nil, fmt.Errorf("docker: invalid line %d in docker system df: %w", lineNum, err)
 		}
 
-		if row.Type != "Local Volumes" && row.Type != "Volumes" {
-			continue
+		volumes := row.Volumes
+		if row.Type == "Local Volumes" || row.Type == "Volumes" {
+			volumes = append(volumes, row)
 		}
-		if row.Name == "" {
-			continue
+		for _, volume := range volumes {
+			if _, ok := nameSet[volume.Name]; !ok {
+				continue
+			}
+			sizeBytes, err := parseSizeToBytes(volume.Size)
+			if err != nil {
+				return nil, fmt.Errorf("docker: invalid volume size on line %d: %w", lineNum, err)
+			}
+			items = append(items, TopItem{Name: volume.Name, SizeBytes: sizeBytes, SizeLabel: strings.TrimSpace(volume.Size)})
 		}
-		if _, ok := nameSet[row.Name]; !ok {
-			continue
-		}
-
-		sizeBytes, err := parseSizeToBytes(row.Size)
-		if err != nil {
-			return nil, fmt.Errorf("docker: invalid volume size on line %d: %w", lineNum, err)
-		}
-
-		items = append(items, TopItem{
-			Name:      row.Name,
-			SizeBytes: sizeBytes,
-			SizeLabel: strings.TrimSpace(row.Size),
-		})
 	}
 	sortTopItems(items)
 	if len(items) > limit {

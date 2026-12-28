@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -21,6 +23,7 @@ type Options struct {
 	Containers    bool
 	BuildCache    bool
 	All           bool
+	Individual    bool // Each item must be removable independently.
 	Until         time.Time
 	ExcludeLabels []string
 }
@@ -37,6 +40,7 @@ type Plan struct {
 }
 
 type ImageItem struct {
+	FullID    string `json:"-"`
 	ID        string `json:"id"`
 	Name      string `json:"name"`
 	SizeBytes uint64 `json:"size_bytes"`
@@ -44,6 +48,7 @@ type ImageItem struct {
 }
 
 type ContainerItem struct {
+	FullID    string `json:"-"`
 	ID        string `json:"id"`
 	Name      string `json:"name"`
 	SizeBytes uint64 `json:"size_bytes"`
@@ -75,17 +80,6 @@ func BuildPlan(ctx context.Context, opts Options) (Plan, error) {
 	timeout := normalizeTimeout(opts.Timeout)
 	imagesSelected, containersSelected, cacheSelected := selectedScopes(opts)
 
-	var images []ImageItem
-	var unusedImages []ImageItem
-	var imagesTotal uint64
-	if imagesSelected {
-		var err error
-		images, unusedImages, imagesTotal, err = listImageCleanupCandidatesWithFilters(ctx, timeout, opts.All, containersSelected, opts)
-		if err != nil {
-			return Plan{}, err
-		}
-	}
-
 	var containers []ContainerItem
 	var containersTotal uint64
 	if containersSelected {
@@ -96,10 +90,21 @@ func BuildPlan(ctx context.Context, opts Options) (Plan, error) {
 		}
 	}
 
-	var buildCache BuildCacheInfo
-	if cacheSelected {
+	var images []ImageItem
+	var unusedImages []ImageItem
+	var imagesTotal uint64
+	if imagesSelected {
 		var err error
-		buildCache, err = getBuildCacheEstimate(ctx, timeout, opts)
+		images, unusedImages, imagesTotal, err = listImageCleanupCandidatesWithFilters(ctx, timeout, opts.All, containersSelected && !opts.Individual, opts, containers)
+		if err != nil {
+			return Plan{}, err
+		}
+	}
+
+	var buildCache BuildCacheInfo
+	if cacheSelected && opts.Until.IsZero() {
+		var err error
+		buildCache, err = getBuildCacheFromSystemDF(ctx, timeout)
 		if err != nil {
 			return Plan{}, err
 		}
@@ -147,49 +152,51 @@ func BuildPlan(ctx context.Context, opts Options) (Plan, error) {
 
 // Apply executes the cleanup commands.
 func Apply(ctx context.Context, opts Options) error {
-	timeout := normalizeTimeout(opts.Timeout)
-	imagesSelected, containersSelected, cacheSelected := selectedScopes(opts)
+	_, err := ApplyWithReport(ctx, opts)
+	return err
+}
 
-	if containersSelected {
-		args := append([]string{"container", "prune", "-f"}, cleanupFilterArgs(opts)...)
-		if _, err := docker.Run(ctx, timeout, args...); err != nil {
-			return clierr.Wrap(clierr.ErrMutation, err)
+// Keep Docker's original units and precision. A missing total is not zero.
+func ApplyWithReport(ctx context.Context, opts Options) ([]string, error) {
+	images, containers, cache := selectedScopes(opts)
+	var totals []string
+	for _, scope := range []struct {
+		name     string
+		selected bool
+	}{{"container", containers}, {"image", images}, {"builder", cache}} {
+		if !scope.selected {
+			continue
 		}
-	}
-	if imagesSelected {
-		args := []string{"image", "prune", "-f"}
-		if opts.All {
+		args := []string{scope.name, "prune", "-f"}
+		if scope.name == "image" && opts.All {
 			args = []string{"image", "prune", "-a", "-f"}
 		}
-		args = append(args, cleanupFilterArgs(opts)...)
-		if _, err := docker.Run(ctx, timeout, args...); err != nil {
-			return clierr.Wrap(clierr.ErrMutation, err)
+		out, err := docker.Run(ctx, normalizeTimeout(opts.Timeout), append(args, cleanupFilterArgs(opts)...)...)
+		if err != nil {
+			return totals, clierr.Wrap(clierr.ErrMutation, err)
 		}
-	}
-	if cacheSelected {
-		args := append([]string{"builder", "prune", "-f"}, cleanupFilterArgs(opts)...)
-		if _, err := docker.Run(ctx, timeout, args...); err != nil {
-			return clierr.Wrap(clierr.ErrMutation, err)
+		label, _ := parseReclaimedSpace(out)
+		if label == "" {
+			label = "unknown"
 		}
+		totals = append(totals, scope.name+": "+label)
 	}
-
-	return nil
+	return totals, nil
 }
 
 func selectedScopes(opts Options) (images, containers, cache bool) {
 	if !opts.Images && !opts.Containers && !opts.BuildCache {
-		return true, true, true
+		return true, true, len(opts.ExcludeLabels) == 0
 	}
-	return opts.Images, opts.Containers, opts.BuildCache
+	return opts.Images, opts.Containers, opts.BuildCache && len(opts.ExcludeLabels) == 0
 }
 
 func listImageCleanupCandidates(ctx context.Context, timeout time.Duration, includeUnused, containersWillBePruned bool) ([]ImageItem, []ImageItem, uint64, error) {
-	return listImageCleanupCandidatesWithFilters(ctx, timeout, includeUnused, containersWillBePruned, Options{})
+	return listImageCleanupCandidatesWithFilters(ctx, timeout, includeUnused, containersWillBePruned, Options{}, nil)
 }
 
-func listImageCleanupCandidatesWithFilters(ctx context.Context, timeout time.Duration, includeUnused, containersWillBePruned bool, opts Options) ([]ImageItem, []ImageItem, uint64, error) {
+func listImageCleanupCandidatesWithFilters(ctx context.Context, timeout time.Duration, includeUnused, containersWillBePruned bool, opts Options, planned []ContainerItem) ([]ImageItem, []ImageItem, uint64, error) {
 	args := []string{"image", "ls", "-a", "--no-trunc"}
-	args = append(args, cleanupFilterArgs(opts)...)
 	args = append(args, "--format", "{{json .}}")
 	out, err := docker.Run(ctx, timeout, args...)
 	if err != nil {
@@ -219,7 +226,12 @@ func listImageCleanupCandidatesWithFilters(ctx context.Context, timeout time.Dur
 		}
 	}
 
-	referenced, err := referencedImageIDs(ctx, timeout, !containersWillBePruned)
+	eligible, err := eligibleIDs(ctx, "image", slices.Collect(maps.Keys(rowsByID)), opts)
+	if err != nil {
+		return nil, nil, 0, err
+	}
+	filtered := !opts.Until.IsZero() || len(opts.ExcludeLabels) > 0
+	referenced, err := referencedImageIDs(ctx, timeout, !containersWillBePruned || filtered, planned)
 	if err != nil {
 		return nil, nil, 0, err
 	}
@@ -228,14 +240,14 @@ func listImageCleanupCandidatesWithFilters(ctx context.Context, timeout time.Dur
 	unused := make([]ImageItem, 0)
 	var total uint64
 	for id, row := range rowsByID {
-		if referenced[id] {
+		if referenced[id] || (eligible != nil && !eligible[id]) {
 			continue
 		}
 		sizeBytes, err := parseSizeToBytes(row.Size)
 		if err != nil {
 			return nil, nil, 0, fmt.Errorf("clean: invalid image size for %s: %w", shortenID(id), err)
 		}
-		item := ImageItem{ID: shortenID(id), Name: imageName(row), SizeBytes: sizeBytes, SizeLabel: strings.TrimSpace(row.Size)}
+		item := ImageItem{FullID: id, ID: shortenID(id), Name: imageName(row), SizeBytes: sizeBytes, SizeLabel: strings.TrimSpace(row.Size)}
 		if names := namesByID[id]; len(names) > 0 {
 			item.Name = strings.Join(names, ", ")
 		}
@@ -253,17 +265,27 @@ func listImageCleanupCandidatesWithFilters(ctx context.Context, timeout time.Dur
 	return dangling, unused, total, nil
 }
 
-func referencedImageIDs(ctx context.Context, timeout time.Duration, includeStopped bool) (map[string]bool, error) {
+func referencedImageIDs(ctx context.Context, timeout time.Duration, includeStopped bool, planned []ContainerItem) (map[string]bool, error) {
 	args := []string{"ps"}
 	if includeStopped {
 		args = append(args, "-a")
 	}
 	args = append(args, "-q")
+	if includeStopped && len(planned) > 0 {
+		args = append(args, "--no-trunc")
+	}
 	out, err := docker.Run(ctx, timeout, args...)
 	if err != nil {
 		return nil, err
 	}
 	containerIDs := strings.Fields(out)
+	if includeStopped && len(planned) > 0 {
+		removing := make(map[string]bool)
+		for _, item := range planned {
+			removing[item.FullID] = true
+		}
+		containerIDs = slices.DeleteFunc(containerIDs, func(id string) bool { return removing[id] })
+	}
 	result := make(map[string]bool)
 	if len(containerIDs) == 0 {
 		return result, nil
@@ -322,8 +344,7 @@ func listStoppedContainers(ctx context.Context, timeout time.Duration) ([]Contai
 }
 
 func listStoppedContainersWithFilters(ctx context.Context, timeout time.Duration, opts Options) ([]ContainerItem, uint64, error) {
-	args := []string{"ps", "-a", "--filter", "status=exited", "--filter", "status=dead", "--size"}
-	args = append(args, cleanupFilterArgs(opts)...)
+	args := []string{"ps", "-a", "--filter", "status=exited", "--filter", "status=dead", "--filter", "status=created", "--no-trunc", "--size"}
 	args = append(args, "--format", "{{json .}}")
 	out, err := docker.Run(ctx, timeout, args...)
 	if err != nil {
@@ -351,6 +372,7 @@ func listStoppedContainersWithFilters(ctx context.Context, timeout time.Duration
 		}
 
 		items = append(items, ContainerItem{
+			FullID:    row.ID,
 			ID:        shortenID(row.ID),
 			Name:      strings.TrimSpace(row.Names),
 			SizeBytes: sizeBytes,
@@ -359,25 +381,24 @@ func listStoppedContainersWithFilters(ctx context.Context, timeout time.Duration
 		total += sizeBytes
 	}
 
+	ids := make([]string, len(items))
+	for i, item := range items {
+		ids[i] = item.FullID
+	}
+	eligible, err := eligibleIDs(ctx, "container", ids, opts)
+	if err != nil {
+		return nil, 0, err
+	}
+	if eligible != nil {
+		items = slices.DeleteFunc(items, func(item ContainerItem) bool {
+			if eligible[item.FullID] {
+				return false
+			}
+			total -= item.SizeBytes
+			return true
+		})
+	}
 	return items, total, nil
-}
-
-func getBuildCacheEstimate(ctx context.Context, timeout time.Duration, opts Options) (BuildCacheInfo, error) {
-	args := append([]string{"builder", "prune", "--dry-run", "--force"}, cleanupFilterArgs(opts)...)
-	out, err := docker.Run(ctx, timeout, args...)
-	if err == nil {
-		sizeLabel, sizeBytes := parseReclaimedSpace(out)
-		if sizeLabel != "" {
-			return BuildCacheInfo{SizeBytes: sizeBytes, SizeLabel: sizeLabel, Available: true}, nil
-		}
-		return BuildCacheInfo{Available: false}, nil
-	}
-
-	if isUnsupportedDryRun(err) {
-		return getBuildCacheFromSystemDF(ctx, timeout)
-	}
-
-	return BuildCacheInfo{}, err
 }
 
 func getBuildCacheFromSystemDF(ctx context.Context, timeout time.Duration) (BuildCacheInfo, error) {
@@ -395,8 +416,9 @@ func getBuildCacheFromSystemDF(ctx context.Context, timeout time.Duration) (Buil
 		}
 
 		var row struct {
-			Type string `json:"Type"`
-			Size string `json:"Size"`
+			Type        string `json:"Type"`
+			Reclaimable string `json:"Reclaimable"`
+			Size        string `json:"Size"`
 		}
 		if err := json.Unmarshal([]byte(line), &row); err != nil {
 			return BuildCacheInfo{}, fmt.Errorf("clean: invalid line %d in docker system df: %w", lineNum, err)
@@ -406,6 +428,9 @@ func getBuildCacheFromSystemDF(ctx context.Context, timeout time.Duration) (Buil
 			continue
 		}
 
+		if fields := strings.Fields(row.Reclaimable); len(fields) > 0 {
+			row.Size = fields[0]
+		}
 		sizeBytes, err := parseSizeToBytes(row.Size)
 		if err != nil {
 			return BuildCacheInfo{}, fmt.Errorf("clean: invalid build cache size on line %d: %w", lineNum, err)
@@ -444,7 +469,7 @@ func parseReclaimedSpace(output string) (string, uint64) {
 		if line == "" {
 			continue
 		}
-		if !strings.Contains(line, "Total reclaimed space") {
+		if !strings.HasPrefix(line, "Total reclaimed space:") && !strings.HasPrefix(line, "Total:") {
 			continue
 		}
 
@@ -484,14 +509,6 @@ func shortenID(id string) string {
 		return trimmed
 	}
 	return trimmed[:12] + "..."
-}
-
-func isUnsupportedDryRun(err error) bool {
-	if err == nil {
-		return false
-	}
-	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "unknown flag: --dry-run") || strings.Contains(msg, "unknown flag --dry-run")
 }
 
 func normalizeTimeout(timeout time.Duration) time.Duration {

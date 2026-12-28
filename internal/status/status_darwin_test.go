@@ -101,3 +101,41 @@ func TestRunCommandReportsTimeout(t *testing.T) {
 		t.Fatalf("unexpected error: %q", err.Error())
 	}
 }
+
+func TestSharedDiskCapacity(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "df"), []byte("#!/bin/sh\necho header\necho disk 1000 60 130 31% /\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	d, err := getDiskInfo(t.Context())
+	if err != nil || d.UsedBytes != 870*1024 {
+		t.Fatalf("%+v %v", d, err)
+	}
+}
+
+func TestRejectChangedListener(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "lsof"), []byte("#!/bin/sh\nexit 1\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	for _, pid := range []int{-1, 0, 1, os.Getpid(), 9999999} {
+		if err := TerminateListener(t.Context(), PortInfo{Port: 3000, PID: pid, InUse: true}); err == nil {
+			t.Fatal("unexpected signal")
+		}
+	}
+}
+
+func TestCPUUsage(t *testing.T) {
+	for _, sample := range []string{"CPU usage: 17.5% user, 15% sys, 67.5% idle", "Load Avg: 2\nCPU usage: 67,5% idle\n"} {
+		if value := parseCPUUsage(sample); value == nil || *value != 32.5 {
+			t.Fatal(sample)
+		}
+	}
+	for _, sample := range []string{"CPU usage: 120% idle", "CPU usage: 60% user", ""} {
+		if parseCPUUsage(sample) != nil {
+			t.Fatal(sample)
+		}
+	}
+}

@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.1.0] - 2026-12-28
+
+### Added
+
+- Search, grouping, multi-select and estimated totals for storage and cleanup.
+- Smart clean with a 30-day review window and separate confirmation for every detached volume, regardless of age.
+- Live dashboard, TCP listener monitoring, process memory ranking, container metrics and streaming logs.
+- Compose project controls and an on-demand update check.
+- Interactive macOS dashboard, container controls, logs and TCP listener termination with confirmation.
+- Direct Docker start, stop, restart and logs commands and a status port filter.
+- Selective interactive cleanup, Docker prune totals, NO_COLOR and --color.
+- Homebrew cask generation and a Docker integration test in CI.
+
+### Fixed
+
+- Apply age and label filters to inspected metadata during cleanup previews.
+- Skip cache when excluding labels and reject explicit incompatible cache requests.
+- Include volume sizes from nested Docker disk usage output.
+- Account for APFS shared disk usage and list status in help.
+
 ## [1.0.0] - 2026-10-15
 
 ### Added

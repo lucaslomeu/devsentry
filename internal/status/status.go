@@ -3,7 +3,8 @@ package status
 import "time"
 
 type Options struct {
-	Timeout time.Duration
+	Timeout   time.Duration
+	Dashboard bool
 }
 
 type Status struct {
@@ -17,11 +18,12 @@ type Status struct {
 }
 
 type CPUInfo struct {
-	Model  string  `json:"model"`
-	Cores  int     `json:"cores"`
-	Load1  float64 `json:"load_1"`
-	Load5  float64 `json:"load_5"`
-	Load15 float64 `json:"load_15"`
+	UsagePercent *float64 `json:"-"`
+	Model        string   `json:"model"`
+	Cores        int      `json:"cores"`
+	Load1        float64  `json:"load_1"`
+	Load5        float64  `json:"load_5"`
+	Load15       float64  `json:"load_15"`
 }
 
 type MemoryInfo struct {

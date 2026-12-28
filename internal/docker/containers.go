@@ -9,6 +9,8 @@ import (
 )
 
 type ContainerInfo struct {
+	ID     string `json:"-"`
+	State  string `json:"-"`
 	Name   string `json:"name"`
 	Image  string `json:"image"`
 	Status string `json:"status"`
@@ -22,6 +24,8 @@ type ContainerFilters struct {
 }
 
 type dockerPSRow struct {
+	ID     string
+	State  string
 	Names  string `json:"Names"`
 	Image  string `json:"Image"`
 	Status string `json:"Status"`
@@ -33,7 +37,18 @@ func ListRunningContainers(ctx context.Context) ([]ContainerInfo, error) {
 }
 
 func ListRunningContainersWithFilters(ctx context.Context, filters ContainerFilters) ([]ContainerInfo, error) {
+	return listContainers(ctx, filters, false)
+}
+
+func ListAllContainers(ctx context.Context) ([]ContainerInfo, error) {
+	return listContainers(ctx, ContainerFilters{}, true)
+}
+
+func listContainers(ctx context.Context, filters ContainerFilters, all bool) ([]ContainerInfo, error) {
 	args := []string{"ps"}
+	if all || len(filters.Statuses) > 0 {
+		args = append(args, "-a", "--no-trunc")
+	}
 	args = appendFilterArgs(args, "name", filters.Names)
 	args = appendFilterArgs(args, "ancestor", filters.Images)
 	args = appendFilterArgs(args, "status", filters.Statuses)
@@ -70,6 +85,8 @@ func parseDockerPSOutput(output string) ([]ContainerInfo, error) {
 		}
 
 		results = append(results, ContainerInfo{
+			ID:     row.ID,
+			State:  row.State,
 			Name:   row.Names,
 			Image:  row.Image,
 			Status: row.Status,
